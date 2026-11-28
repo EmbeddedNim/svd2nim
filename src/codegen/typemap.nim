@@ -112,13 +112,21 @@ proc buildTypeMap*(ctx: var CodeGenContext) =
 func intname*(size: Natural): string =
   "uint" & $size
 
-func getRegValueType*(ctx: CodeGenContext, reg: SvdRegisterTreeNode): string =
+func getRegValueType*(ctx: CodeGenContext, reg: SvdRegisterTreeNode, access: AccessorKind): string =
   assert reg.kind == rnkRegister
   let regType = ctx.typeMap[reg.id]
   if reg.hasFields:
     regType.appendTypeName("Fields")
-  elif reg.hasSingletonField and reg.fields[0].enumValues.isSome:
-    # TODO: Need to handle read/write enums here
-    ctx.typeMap[reg.fields[0].enumValues.get.id]
+  elif reg.hasSingletonField:
+    let field = reg.fields[0]
+    let enumOpt =
+      if access == akSetter and field.writeEnumValues.isSome:
+        field.writeEnumValues
+      else:
+        field.enumValues
+    if enumOpt.isSome:
+      ctx.typeMap[enumOpt.get.id]
+    else:
+      intname reg.resolvedProperties.size
   else:
     intname reg.resolvedProperties.size

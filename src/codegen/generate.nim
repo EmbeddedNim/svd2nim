@@ -214,7 +214,7 @@ func createBitfieldTypes*(
       continue
 
     for field in reg.fields:
-      let fieldTypeName = ctx.getRegValueType(reg)
+      let fieldTypeName = ctx.getRegValueType(reg, akGetter)
       if fieldTypeName notin result:
         result[fieldTypeName] = CodeGenDistinctDef(
           name: fieldTypeName, public: true, basetype: intname props.size
@@ -242,7 +242,7 @@ func createBitfieldAccessors*(
       props = reg.resolvedProperties
       regTypeName = ctx.typeMap[reg.id]
       implType = intname props.size
-      regValueType = ctx.getRegValueType(reg)
+      regValueType = ctx.getRegValueType(reg, akGetter)
 
     if not reg.hasFields:
       continue
@@ -354,7 +354,7 @@ proc createFieldsWriter(
   let
     implType = intname reg.resolvedProperties.size
     regTypeName = ctx.typeMap[reg.id]
-    valType = ctx.getRegValueType(reg)
+    valType = ctx.getRegValueType(reg, akSetter)
 
   result = CodeGenProcDef(keyword: "proc", name: "write", public: true)
   result.args.add ("reg", regTypeName)
@@ -388,18 +388,18 @@ proc createAccessors*(
     let
       props = reg.resolvedProperties
       regTypeName = ctx.typeMap[reg.id]
-      valType = ctx.getRegValueType(reg)
 
     if props.access.isReadable:
       # Create regular read accessor
+      let readValType = ctx.getRegValueType(reg, akGetter)
       result[fmt"read[{regTypeName}]"] = CodeGenProcDef(
         keyword: "proc",
         name: "read",
         public: true,
         args: @[("reg", regTypeName)],
-        retType: valType,
+        retType: readValType,
         pragma: @["inline"],
-        body: fmt"volatileLoad(cast[ptr {valType}](reg.loc))",
+        body: fmt"volatileLoad(cast[ptr {readValType}](reg.loc))",
       )
 
       # Create static read accessor, generates more efficient code when possible
@@ -409,20 +409,21 @@ proc createAccessors*(
         name: "read",
         public: true,
         args: @[("reg", fmt"static {regTypeName}")],
-        retType: valType,
+        retType: readValType,
         pragma: @["inline"],
-        body: fmt"volatileLoad(cast[ptr {valType}](reg.loc))",
+        body: fmt"volatileLoad(cast[ptr {readValType}](reg.loc))",
       )
 
     if props.access.isWritable:
+      let writeValType = ctx.getRegValueType(reg, akSetter)
       var writer = CodeGenProcDef(
         keyword: "proc",
         name: "write",
         public: true,
-        args: @[("reg", regTypeName), ("val", valType)],
+        args: @[("reg", regTypeName), ("val", writeValType)],
         pragma: @["inline"],
       )
-      writer.body = fmt"volatileStore(cast[ptr {valType}](reg.loc), val)"
+      writer.body = fmt"volatileStore(cast[ptr {writeValType}](reg.loc), val)"
       result[fmt"write[{regTypeName}]"] = writer
 
       if reg.hasFields:

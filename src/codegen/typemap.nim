@@ -29,7 +29,9 @@ func buildTypeName(c: SvdRegisterTreeNode, parentTypeName: string): string =
     result = appendTypeName(parentTypeName, c.baseName)
   result = result.sanitizeIdent & TypeSuffix
 
-func buildEnumTypeName*(ctx: CodeGenContext, enm: SvdFieldEnum, regType: string): string =
+func buildEnumTypeName*(
+    ctx: CodeGenContext, enm: SvdFieldEnum, regType: string
+): string =
   if enm.headerEnumName.isSome:
     result = enm.headerEnumName.get
   else:
@@ -112,7 +114,9 @@ proc buildTypeMap*(ctx: var CodeGenContext) =
 func intname*(size: Natural): string =
   "uint" & $size
 
-func getRegValueType*(ctx: CodeGenContext, reg: SvdRegisterTreeNode, access: AccessorKind): string =
+func getRegValueType*(
+    ctx: CodeGenContext, reg: SvdRegisterTreeNode, access: AccessorKind
+): string =
   assert reg.kind == rnkRegister
   let regType = ctx.typeMap[reg.id]
   if reg.hasFields:

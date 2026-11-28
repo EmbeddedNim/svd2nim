@@ -110,9 +110,12 @@ proc parseFieldEnum(eNode: XmlNode, parentId: SvdId): SvdFieldEnum =
     else:
       let usageText = usageNode.innerText.toLower.strip
       case usageText
-      of "read": euRead
-      of "write":euWrite
-      of "read-write": euReadWrite
+      of "read":
+        euRead
+      of "write":
+        euWrite
+      of "read-write":
+        euReadWrite
       else:
         warn fmt"Invalid usage property {usageText} in child enumeratedValues element of {parentId}, defaulting to read-write."
         euReadWrite

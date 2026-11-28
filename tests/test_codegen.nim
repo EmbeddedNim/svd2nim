@@ -102,14 +102,19 @@ suite "Misc codegen tests":
 
   test "conflicting enum values are prefixed":
     var reg = SvdRegisterTreeNode(
-      kind: rnkRegister, name: "R", id: "T.R".toSvdId,
-      resolvedProperties: ResolvedRegProperties(size: 32, access: raReadWrite, resetValue: 0)
+      kind: rnkRegister,
+      name: "R",
+      id: "T.R".toSvdId,
+      resolvedProperties:
+        ResolvedRegProperties(size: 32, access: raReadWrite, resetValue: 0),
     )
     var ctx = initCodeGenContext(dev)
     ctx.symbols.incl nimIdentKey("FLASH")
 
     var field = SvdField(
-      name: "X", enumValues: some SvdFieldEnum(id: "T.X".toSvdId, values: @[("Flash", 0), ("Other", 1)])
+      name: "X",
+      enumValues:
+        some SvdFieldEnum(id: "T.X".toSvdId, values: @[("Flash", 0), ("Other", 1)]),
     )
     ctx.typeMap[reg.id] = "T"
     ctx.typeMap[field.enumValues.get.id] = "T_X_Type"
@@ -147,15 +152,17 @@ suite "Derived enum codegen":
   test "buildEnumTypeName uses base field name":
     var field = SvdField(
       name: "MODER1",
-      enumValues: some SvdFieldEnum(id: "GPIOK.MODER.MODER0.MODER0".toSvdId)
+      enumValues: some SvdFieldEnum(id: "GPIOK.MODER.MODER0.MODER0".toSvdId),
     )
     check:
-      ctx.buildEnumTypeName(field.enumValues.get, "GPIOK_MODER_Type") == "GPIOK_MODER_MODER0"
+      ctx.buildEnumTypeName(field.enumValues.get, "GPIOK_MODER_Type") ==
+        "GPIOK_MODER_MODER0"
 
   test "buildEnumTypeName honors headerEnumName":
     var field = SvdField(
       name: "X",
-      enumValues: some SvdFieldEnum(id: "R.X".toSvdId, headerEnumName: some "CustomEnum")
+      enumValues:
+        some SvdFieldEnum(id: "R.X".toSvdId, headerEnumName: some "CustomEnum"),
     )
     check:
       ctx.buildEnumTypeName(field.enumValues.get, "R_Type") == "CustomEnum"

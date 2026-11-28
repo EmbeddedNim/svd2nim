@@ -131,8 +131,11 @@ func getEnumPrefix(enmDef: CodeGenEnumDef): string =
       "x"
 
 proc createEnum*(
-    ctx: var CodeGenContext, reg: SvdRegisterTreeNode, field: SvdField, svdEnum: SvdFieldEnum
-  ): CodeGenEnumDef =
+    ctx: var CodeGenContext,
+    reg: SvdRegisterTreeNode,
+    field: SvdField,
+    svdEnum: SvdFieldEnum,
+): CodeGenEnumDef =
   assert reg.kind == rnkRegister
 
   # Result memoized through context
@@ -220,12 +223,20 @@ func createBitfieldTypes*(
           name: fieldTypeName, public: true, basetype: intname props.size
         )
 
-func getFieldType(ctx: CodeGenContext, field: SvdField, regTypeName, implType: string, access: AccessorKind): string =
+func getFieldType(
+    ctx: CodeGenContext,
+    field: SvdField,
+    regTypeName, implType: string,
+    access: AccessorKind,
+): string =
   # Type of a field is either a bool (if 1-bit length), an Enum type if
   # one is defined, otherwise a plain uint.
-  let enumOpt = case access:
-    of akGetter: field.getReadEnum()
-    of akSetter: field.getWriteEnum()
+  let enumOpt =
+    case access
+    of akGetter:
+      field.getReadEnum()
+    of akSetter:
+      field.getWriteEnum()
 
   if enumOpt.isSome:
     ctx.typeMap[enumOpt.get.id]

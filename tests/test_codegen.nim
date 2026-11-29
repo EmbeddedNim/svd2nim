@@ -166,3 +166,15 @@ suite "Derived enum codegen":
     )
     check:
       ctx.buildEnumTypeName(field.enumValues.get, "R_Type") == "CustomEnum"
+
+suite "Read/write enum codegen":
+  setup:
+    let stm32f429 {.used.} = processSvd("./tests/stm32f429.svd")
+    var ctx {.used.} = initCodeGenContext(stm32f429)
+    ctx.buildTypeMap()
+
+  test "createFieldEnums generates read and write enum types":
+    let enums = ctx.createFieldEnums(stm32f429.peripherals["WWDG".toSvdId])
+    check:
+      enums.findByName("WWDG_SR_EWIF").isSome
+      enums.findByName("WWDG_SR_EWIFWrite").isSome

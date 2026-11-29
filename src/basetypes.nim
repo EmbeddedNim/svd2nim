@@ -11,12 +11,18 @@ type SvdId* = object
 
 const RootId* = SvdId(parts: @[])
 
+type SvdFieldEnumUsage* = enum
+  euRead
+  euWrite
+  euReadWrite
+
 type SvdFieldEnum* = ref object
   # https://arm-software.github.io/CMSIS_5/SVD/html/elem_registers.html#elem_enumeratedValues
   id*: SvdId
   name*: Option[string]
   derivedFrom*: Option[string]
   headerEnumName*: Option[string]
+  usage*: SvdFieldEnumUsage
   values*: seq[tuple[name: string, val: int]]
 
 type SvdDimElementGroup* = object
@@ -41,7 +47,10 @@ type SvdField* = ref object
   description*: Option[string]
   lsb*: Natural
   msb*: Natural
+  # enumValues holds either the read-write usage enum (default) or read-only enum.
+  # writeEnumValues holds the write-only usage enum if defined.
   enumValues*: Option[SvdFieldEnum]
+  writeEnumValues*: Option[SvdFieldEnum]
   dimGroup*: SvdDimElementGroup
   access*: Option[SvdRegisterAccess]
 
@@ -216,6 +225,11 @@ iterator walkRegistersOnly*(p: SvdPeripheral): SvdRegisterTreeNode =
     if n.kind == rnkRegister:
       yield n
 
+iterator walkRegistersOnly*(dev: SvdDevice): SvdRegisterTreeNode =
+  for p in dev.peripherals.values:
+    for reg in p.walkRegistersOnly:
+      yield reg
+
 proc isWritable*(access: SvdRegisterAccess): bool =
   access in {raWriteOnce, raReadWrite, raWriteOnly, raReadWriteOnce}
 
@@ -270,3 +284,19 @@ func hasSingletonField*(reg: SvdRegisterTreeNode): bool =
   if reg.kind != rnkRegister:
     return false
   result = reg.fields.len == 1 and reg.fields[0].bitsize == reg.resolvedProperties.size
+
+func getWriteEnum*(field: SvdField): Option[SvdFieldEnum] =
+  ## Returns the Enum object used for writing to the field, if defined.
+  if field.enumValues.isSome and field.enumValues.get.usage in {euWrite, euReadWrite}:
+    field.enumValues
+  elif field.writeEnumValues.isSome:
+    field.writeEnumValues
+  else:
+    none(SvdFieldEnum)
+
+func getReadEnum*(field: SvdField): Option[SvdFieldEnum] =
+  ## Returns the Enum object used for reading to the field, if defined.
+  if field.enumValues.isSome and field.enumValues.get.usage in {euRead, euReadWrite}:
+    field.enumValues
+  else:
+    none(SvdFieldEnum)

@@ -14,6 +14,7 @@ suite "Parser Tests":
       device {.used.} = readSVD("./tests/ARM_Example.svd")
       samd21 {.used.} = readSVD("./tests/ATSAMD21G18A.svd")
       esp32 {.used.} = readSVD("./tests/esp32.svd")
+      f429 {.used.} = readSVD("./tests/stm32f429.svd")
 
   test "Parse peripheral data":
     let
@@ -180,15 +181,25 @@ suite "Parser Tests":
       pmux1.dimGroup.dimIncrement.get == 0x1
 
   test "Parse stm32f429.svd with read/write enums":
-    # Should not raise exception
-    let f429 = readSVD "./tests/stm32f429.svd"
-
     # This field defines two separate enums with read/write usages
     let ewif = f429.findField "WWDG.SR.EWIF"
 
-    # Check that we parse and use the first enum defined
-    # Support for separate enum values not yet implemented
     check:
       isSome ewif.enumValues
+      isSome ewif.writeEnumValues
+      ewif.enumValues.get.usage == euRead
+      ewif.writeEnumValues.get.usage == euWrite
       ewif.enumValues.get.values[0].name == "Pending"
       ewif.enumValues.get.values[0].val == 1
+      ewif.writeEnumValues.get.values[0].name == "Finished"
+      ewif.writeEnumValues.get.values[0].val == 0
+
+  test "field exposes read and write enums":
+    let field = f429.findField("WWDG.SR.EWIF")
+
+    check:
+      field.getReadEnum.isSome
+      field.getWriteEnum.isSome
+      field.getReadEnum.get.id != field.getWriteEnum.get.id
+      field.getReadEnum.get.values.len == 2
+      field.getWriteEnum.get.values.len == 1

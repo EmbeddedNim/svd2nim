@@ -5,6 +5,9 @@ import std/streams
 
 import ../basetypes
 
+export tables
+export sets
+
 type TypeDefField* = object
   name*: string
   public*: bool
@@ -48,6 +51,10 @@ type CodeGenContext* = object
   dev*: SvdDevice
   output*: Stream
   fieldEnums*: OrderedTable[SvdId, CodeGenEnumDef]
+
+type AccessorKind* = enum
+  akGetter
+  akSetter
 
 proc initCodeGenContext*(
     dev: SvdDevice,

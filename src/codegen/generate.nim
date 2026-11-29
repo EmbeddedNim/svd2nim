@@ -131,16 +131,25 @@ func getEnumPrefix(enmDef: CodeGenEnumDef): string =
       "x"
 
 proc createEnum*(
-    ctx: var CodeGenContext, field: SvdField, regType: string, size: Natural = 0
+    ctx: var CodeGenContext,
+    reg: SvdRegisterTreeNode,
+    field: SvdField,
+    svdEnum: SvdFieldEnum,
 ): CodeGenEnumDef =
+  assert reg.kind == rnkRegister
+
   # Result memoized through context
-  let svdEnum = field.enumValues.get
   if svdEnum.id in ctx.fieldEnums:
     return ctx.fieldEnums[svdEnum.id]
 
-  var needsPrefix = false
+  let
+    regType = ctx.typeMap[reg.id]
+    size = reg.resolvedProperties.size div 8 # bytes
+
   result.public = true
-  result.name = getEnumTypeName(field, regType)
+  result.name = ctx.typeMap[svdEnum.id]
+
+  var needsPrefix = false
   for (k, v) in svdEnum.values:
     let cgKey = k.sanitizeIdent
     result.fields.add (cgKey, v)
@@ -163,7 +172,7 @@ proc createEnum*(
   # Size pragma is used for register accessors which use an enum value type.
   # This happens when the register defines a "singleton" field, that is, a
   # single field whose size is equal to the register, and this singleton field
-  # defines enumeratedValues.  Not required in other cases, but it is simpler to
+  # defines enumeratedValues. Not required in other cases, but it is simpler to
   # just always generate it.
   if size > 0:
     result.pragma = fmt"size: {size}"
@@ -186,15 +195,15 @@ proc createFieldEnums*(
       regset.incl typeName
 
     for field in reg.fields:
-      if field.enumValues.isSome:
-        let svdEnum = field.enumValues.get
+      for enumOpt in [field.enumValues, field.writeEnumValues]:
+        if not enumOpt.isSome:
+          continue
+        let svdEnum = enumOpt.get
         if svdEnum.id in seenEnums:
           continue
+
         seenEnums.incl svdEnum.id
-        let
-          props = reg.resolvedProperties
-          en = ctx.createEnum(field, typeName, (props.size div 8))
-        result.add en
+        result.add ctx.createEnum(reg, field, svdEnum)
 
 func createBitfieldTypes*(
     ctx: CodeGenContext, periph: SvdPeripheral
@@ -208,17 +217,29 @@ func createBitfieldTypes*(
       continue
 
     for field in reg.fields:
-      let fieldTypeName = getRegValueType(reg, regTypeName)
+      let fieldTypeName = ctx.getRegValueType(reg, akGetter)
       if fieldTypeName notin result:
         result[fieldTypeName] = CodeGenDistinctDef(
           name: fieldTypeName, public: true, basetype: intname props.size
         )
 
-func getFieldType(field: SvdField, regTypeName, implType: string): string =
+func getFieldType(
+    ctx: CodeGenContext,
+    field: SvdField,
+    regTypeName, implType: string,
+    access: AccessorKind,
+): string =
   # Type of a field is either a bool (if 1-bit length), an Enum type if
   # one is defined, otherwise a plain uint.
-  if field.enumValues.isSome:
-    getEnumTypeName(field, regTypeName)
+  let enumOpt =
+    case access
+    of akGetter:
+      field.getReadEnum()
+    of akSetter:
+      field.getWriteEnum()
+
+  if enumOpt.isSome:
+    ctx.typeMap[enumOpt.get.id]
   elif field.bitsize == 1:
     "bool"
   else:
@@ -232,23 +253,16 @@ func createBitfieldAccessors*(
       props = reg.resolvedProperties
       regTypeName = ctx.typeMap[reg.id]
       implType = intname props.size
-      regValueType = getRegValueType(reg, regTypeName)
+      regValueType = ctx.getRegValueType(reg, akGetter)
 
     if not reg.hasFields:
       continue
 
     for field in reg.fields:
       let
-        hasEnum = field.enumValues.isSome
         access = field.access.get(props.access)
         lsb = field.lsb
         msb = field.msb
-        valType = getFieldType(field, regTypeName, implType)
-        getterValType =
-          if hasEnum:
-            fmt"UncheckedEnum[{valType}]"
-          else:
-            valType
 
       let getterName = block:
         var n = field.name.sanitizeIdent
@@ -261,6 +275,15 @@ func createBitfieldAccessors*(
         n
 
       if access.isReadable:
+        let
+          hasReadEnum = field.getReadEnum.isSome
+          readValType = ctx.getFieldType(field, regTypeName, implType, akGetter)
+          getterValType =
+            if hasReadEnum:
+              fmt"UncheckedEnum[{readValType}]"
+            else:
+              readValType
+
         var getter = CodeGenProcDef(
           keyword: "func",
           name: getterName,
@@ -270,24 +293,26 @@ func createBitfieldAccessors*(
           pragma: @["inline"],
           body: fmt"r.{implType}.bitsliced({lsb} .. {msb})",
         )
-        if hasEnum:
-          getter.body = fmt"toUncheckedEnum[{valType}]({getter.body}.int)"
-        elif valType != implType:
+        if hasReadEnum:
+          getter.body = fmt"toUncheckedEnum[{readValType}]({getter.body}.int)"
+        elif readValType != implType:
           getter.body &= ("." & getterValType)
 
         result[fmt"{getter.name}[{regValueType}]"] = getter
 
       if access.isWritable:
+        let writeValType = ctx.getFieldType(field, regTypeName, implType, akSetter)
+
         var setter = CodeGenProcDef(
           keyword: "proc",
           name: fmt"`{getterName}=`",
           public: true,
-          args: @[("r", "var " & regValueType), ("val", valType)],
+          args: @[("r", "var " & regValueType), ("val", writeValType)],
           pragma: @["inline"],
           body: fmt"r.{implType}.bitsliced({lsb} .. {msb})",
         )
         let valconv =
-          if valType != implType:
+          if writeValType != implType:
             "." & implType
           else:
             ""
@@ -299,21 +324,24 @@ func createBitfieldAccessors*(
         """
           .dedent()
           .strip(leading = false)
-        result[fmt"{setter.name}[{regValueType}, {valType}]"] = setter
+        result[fmt"{setter.name}[{regValueType}, {writeValType}]"] = setter
 
 proc getFieldDefaultVal(
     ctx: var CodeGenContext, reg: SvdRegisterTreeNode, field: SvdField
 ): string =
+  ## Get default value for writing to a field
+
   assert reg.kind == rnkRegister
 
   let
     fslice = field.lsb.int .. field.msb.int
     numVal = reg.resolvedProperties.resetValue.bitsliced(fslice)
     regTypeName = ctx.typeMap[reg.id]
+    enumOpt = field.getWriteEnum()
 
   result =
-    if field.enumValues.isSome:
-      let enumObj = ctx.createEnum(field, regTypeName)
+    if enumOpt.isSome:
+      let enumObj = ctx.createEnum(reg, field, enumOpt.get)
       var val = enumObj.fields[0].key
       for (k, v) in enumObj.fields:
         if v == numVal:
@@ -337,7 +365,7 @@ proc createFieldsWriter(
   let
     implType = intname reg.resolvedProperties.size
     regTypeName = ctx.typeMap[reg.id]
-    valType = getRegValueType(reg, regTypeName)
+    valType = ctx.getRegValueType(reg, akSetter)
 
   result = CodeGenProcDef(keyword: "proc", name: "write", public: true)
   result.args.add ("reg", regTypeName)
@@ -347,7 +375,7 @@ proc createFieldsWriter(
     # TODO: prevent duplication of arguments?
     let
       argName = field.name.sanitizeIdent
-      argValType = getFieldType(field, regTypeName, implType)
+      argValType = ctx.getFieldType(field, regTypeName, implType, akSetter)
       valconv =
         if argValType != implType:
           "." & implType
@@ -371,18 +399,18 @@ proc createAccessors*(
     let
       props = reg.resolvedProperties
       regTypeName = ctx.typeMap[reg.id]
-      valType = getRegValueType(reg, regTypeName)
 
     if props.access.isReadable:
       # Create regular read accessor
+      let readValType = ctx.getRegValueType(reg, akGetter)
       result[fmt"read[{regTypeName}]"] = CodeGenProcDef(
         keyword: "proc",
         name: "read",
         public: true,
         args: @[("reg", regTypeName)],
-        retType: valType,
+        retType: readValType,
         pragma: @["inline"],
-        body: fmt"volatileLoad(cast[ptr {valType}](reg.loc))",
+        body: fmt"volatileLoad(cast[ptr {readValType}](reg.loc))",
       )
 
       # Create static read accessor, generates more efficient code when possible
@@ -392,20 +420,21 @@ proc createAccessors*(
         name: "read",
         public: true,
         args: @[("reg", fmt"static {regTypeName}")],
-        retType: valType,
+        retType: readValType,
         pragma: @["inline"],
-        body: fmt"volatileLoad(cast[ptr {valType}](reg.loc))",
+        body: fmt"volatileLoad(cast[ptr {readValType}](reg.loc))",
       )
 
     if props.access.isWritable:
+      let writeValType = ctx.getRegValueType(reg, akSetter)
       var writer = CodeGenProcDef(
         keyword: "proc",
         name: "write",
         public: true,
-        args: @[("reg", regTypeName), ("val", valType)],
+        args: @[("reg", regTypeName), ("val", writeValType)],
         pragma: @["inline"],
       )
-      writer.body = fmt"volatileStore(cast[ptr {valType}](reg.loc), val)"
+      writer.body = fmt"volatileStore(cast[ptr {writeValType}](reg.loc), val)"
       result[fmt"write[{regTypeName}]"] = writer
 
       if reg.hasFields:

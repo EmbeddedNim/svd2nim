@@ -96,32 +96,46 @@ iterator findAllDirect(n: XmlNode, tag: string): XmlNode =
     if cld.tag == tag:
       yield cld
 
-func parseFieldEnum(eNode: XmlNode, parentId: SvdId): SvdFieldEnum =
+proc parseFieldEnum(eNode: XmlNode, parentId: SvdId): SvdFieldEnum =
   assert eNode.tag == "enumeratedValues"
   new result
   result.name = eNode.getChildTextOpt("name")
   result.derivedFrom = eNode.attrOpt("derivedFrom")
   result.headerEnumName = eNode.getChildTextOpt("headerEnumName")
 
-  let usage = eNode.child("usage")
+  let usageNode = eNode.child("usage")
+  result.usage = block:
+    if usageNode.isNil:
+      euReadWrite
+    else:
+      let usageText = usageNode.innerText.toLower.strip
+      case usageText
+      of "read":
+        euRead
+      of "write":
+        euWrite
+      of "read-write":
+        euReadWrite
+      else:
+        warn fmt"Invalid usage property {usageText} in child enumeratedValues element of {parentId}, defaulting to read-write."
+        euReadWrite
+
   result.id =
     if isSome(result.name) and result.name.get.len > 0:
       parentId / result.name.get
     else:
       let defaultName =
-        if usage.isNil:
-          "enum"
-        else:
-          case usage.innerText.toLower.strip
-          of "read": "readEnum"
-          of "write": "writeEnum"
-          else: "enum"
+        case result.usage
+        of euRead: "readEnum"
+        of euWrite: "writeEnum"
+        of euReadWrite: "enum"
       parentId / defaultName
 
   for enumValueNode in eNode.findAllDirect("enumeratedValue"):
     let valueNode = enumValueNode.child("value")
     if isNil(valueNode):
       # Support for isDefault not implementented, ignore
+      # TODO: Implement support for isDefault
       continue
     let
       name = enumValueNode.getChildTextExc("name")
@@ -199,12 +213,15 @@ proc parseField(fNode: XmlNode, parentId: SvdId): SvdField =
     )
 
   let enumValuesNodes = fNode.findAll("enumeratedValues")
-  if enumValuesNodes.len > 0:
-    result.enumValues = some parseFieldEnum(enumValuesNodes[0], result.id)
-  else:
-    result.enumValues = none SvdFieldEnum
-  if enumValuesNodes.len > 1:
-    warn fmt"Multiple enumeratedValues in field '{result.name}', only the first entry will be used"
+  if enumValuesNodes.len > 2:
+    warn fmt"Field '{result.name}' contains more than 2 enumeratedValues elements."
+  for node in enumValuesNodes:
+    let ev = parseFieldEnum(node, result.id)
+    if ev.usage == euWrite:
+      result.writeEnumValues = some ev
+    else:
+      # read or read-write (or unspecified): primary/read enum
+      result.enumValues = some ev
 
   result.dimGroup = fNode.parseDimElementGroup()
 
@@ -250,6 +267,7 @@ proc parseRegisterTreeNode(xml: XmlNode, parent: SvdId): SvdRegisterTreeNode =
     if not isNil(fieldsTag):
       for fieldNode in fieldsTag.findAllDirect("field"):
         result.fields.add fieldNode.parseField(result.id)
+    # TODO: Support writeConstraint element as child of Register and Fields
   of rnkCluster:
     result.headerStructName = xml.getChildTextOpt("headerStructName")
     result.registers = xml.parseChildRegisters(result.id)

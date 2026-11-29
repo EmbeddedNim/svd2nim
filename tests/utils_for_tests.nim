@@ -1,5 +1,8 @@
 import std/options
+import std/logging
 import basetypes
+
+setLogFilter(lvlError)
 
 func findRegister*(n: SvdRegisterParent, name: string): SvdRegisterTreeNode =
   for c in n.registers.get:

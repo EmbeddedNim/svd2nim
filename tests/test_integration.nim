@@ -61,7 +61,7 @@ macro genTestSvdFiles(): untyped =
         test ("convert file " & svdFile):
           # Run svd2nim on SVD file
           let svd2nimExitcode = execCmdEx(
-            join([svd2nimExec, testDir / svdFile, "-o", projectDir / "tmp"], " ")
+            join([svd2nimExec, testDir / svdFile, "--quiet", "-o", projectDir / "tmp"], " ")
           )[1]
           assert svd2nimExitcode == 0
 

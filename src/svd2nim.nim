@@ -7,6 +7,7 @@ import std/strformat
 import std/strscans
 import std/options
 import std/os
+import std/logging
 
 import docopt
 
@@ -14,7 +15,6 @@ import ./basetypes
 import ./svdparser
 import ./transformations
 import codegen/public
-import ./utils
 
 proc warnNotImplemented(dev: SvdDevice) =
   for p in dev.peripherals.values:
@@ -75,6 +75,7 @@ proc main() {.used.} =
     -o DIR              Specify output directory for generated files. (default: ./)
     --ignore-prepend    Ignore peripheral <prependToName>
     --ignore-append     Ignore peripheral <appendToName>
+    --quiet             Suppress warning and lower level logging.
   """
   let args = docopt(help, version = getVersion())
   # for (k, v) in args.pairs: echo fmt"{k}: {v}" # Dump args for debugging
@@ -83,6 +84,11 @@ proc main() {.used.} =
   if not args.contains("<SvdFile>"):
     stderr.writeLine "Try: svd2nim -h"
     quit(1)
+
+  # Configure logging
+  addHandler(newConsoleLogger(useStderr = true))
+  if bool(args["--quiet"]):
+    setLogFilter(lvlError)
 
   let
     dev = processSvd($args["<SvdFile>"])

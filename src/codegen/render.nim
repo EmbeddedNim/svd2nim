@@ -1,5 +1,6 @@
 import std/strformat
 import std/strutils
+import std/logging
 import std/sequtils
 import std/algorithm
 import std/tables

@@ -1,4 +1,5 @@
 import std/strutils
+import std/logging
 import std/xmlparser
 import std/xmltree
 import std/options

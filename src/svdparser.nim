@@ -155,9 +155,13 @@ proc parseFieldEnum(eNode: XmlNode, parentId: SvdId): SvdFieldEnum =
       warn fmt"Skipping enumeratedValue in {parentId}: missing value element"
       continue
     try:
-      let
-        name = enumValueNode.getChildTextExc("name")
-        val = valueNode.innerText.parseSvdInt
+      let name = enumValueNode.getChildTextExc("name")
+      var valText = valueNode.innerText.toLower
+      let isBinary = valText.startsWith("0b") or valText.startsWith("#")
+      if isBinary and ('x' in valText):
+        warn fmt"EnumeratedValue '{name}' in {parentId} contains don't-care bits; handling don't-care bits is not currently supported by svd2nim. Treating 'x'/'X' as '0'."
+        valText = valText.replace('x', '0')
+      let val = valText.parseSvdInt
       result.values.add (name: name, val: val.int)
     except ValueError, SVDError:
       warn fmt"Skipping enumeratedValue in {parentId}: {getCurrentExceptionMsg()}"

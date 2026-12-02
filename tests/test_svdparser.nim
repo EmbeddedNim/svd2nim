@@ -1,6 +1,7 @@
 import std/unittest
 import std/options
 import std/tables
+import std/xmlparser
 
 import svdparser {.all.}
 import basetypes
@@ -90,6 +91,25 @@ suite "Parser Tests":
 
       wstate0Enum.name.get() == "WSTATE0Select"
       wstate0Enum.id == toSvdId "AC.STATUSA.WSTATE0.WSTATE0Select"
+
+  test "Parse field enum with dontcare bits":
+    let xml = parseXml("""
+      <enumeratedValues>
+        <enumeratedValue>
+          <name>A</name>
+          <value>#10x</value>
+        </enumeratedValue>
+        <enumeratedValue>
+          <name>B</name>
+          <value>0b1X0</value>
+        </enumeratedValue>
+      </enumeratedValues>
+    """)
+    let e = parseFieldEnum(xml, "PERIPH.REG.FIELD".toSvdId)
+    check:
+      e.values.len == 2
+      e.values[0] == (name: "A", val: 0b100)
+      e.values[1] == (name: "B", val: 0b100)
 
   test "Parse field data":
     let

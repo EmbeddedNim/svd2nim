@@ -1,4 +1,5 @@
 import std/strutils
+import std/parseutils
 import std/logging
 import std/xmlparser
 import std/xmltree
@@ -12,14 +13,22 @@ import regex
 import ./basetypes
 import ./utils
 
-func parseHexOrDecInt(s: string): int64 =
+func parseSvdInt(s: string): int64 =
   # Parse string to integer. According to CMSIS spec, if the string
   # starts with 0X or 0x it is to be interpreted as hexadecimal.
-  # TODO: Implementing parsing binary if string starts with #
-  if s.toLower().startsWith("0x"):
+  # Binary values are prefixed with 0b/0B or #.
+  if s.len == 0:
+    raise newException(ValueError, "Empty string is an invalid value for an integer.")
+
+  if s.startsWith("0x") or s.startsWith("0X"):
     result = fromHex[int64](s)
-  elif s[0] == '#':
-    raise newException(NotImplementedError, "binary value parsing not yet implemented")
+  elif s[0] == '#' or s.startsWith("0b") or s.startsWith("0B"):
+    let
+      prefixLen = if s[0] == '#': 1 else: 2
+      body = s[prefixLen ..^ 1]
+    let L = parseBin(body, result)
+    if L != body.len or L == 0:
+      raise newException(ValueError, "invalid binary value: " & s)
   else:
     result = parseBiggestInt s
 
@@ -48,9 +57,12 @@ func getChildIntOpt(pNode: XmlNode, tag: string): Option[int64] =
   # Get text of child tag as int, or none if tag not found.
   let text = pNode.getChildTextOpt(tag)
   if text.isNone:
-    return none int64
+    return none(int64)
   else:
-    return some text.get().parseHexOrDecInt
+    try:
+      return some text.get().parseSvdInt
+    except ValueError:
+      return none(int64)
 
 func getChildNaturalOpt(pNode: XmlNode, tag: string): Option[Natural] =
   # Get text of child tag as Natural, or none if tag not found.
@@ -58,7 +70,10 @@ func getChildNaturalOpt(pNode: XmlNode, tag: string): Option[Natural] =
   if text.isNone:
     return none(Natural)
   else:
-    return some(text.get().parseHexOrDecInt.Natural)
+    try:
+      return some text.get().parseSvdInt.Natural
+    except ValueError:
+      return none(Natural)
 
 func getChildTextExc(pNode: XmlNode, tag: string): string =
   let c = pNode.child(tag)
@@ -137,11 +152,15 @@ proc parseFieldEnum(eNode: XmlNode, parentId: SvdId): SvdFieldEnum =
     if isNil(valueNode):
       # Support for isDefault not implementented, ignore
       # TODO: Implement support for isDefault
+      warn fmt"Skipping enumeratedValue in {parentId}: missing value element"
       continue
-    let
-      name = enumValueNode.getChildTextExc("name")
-      val = valueNode.innerText.parseHexOrDecInt
-    result.values.add (name: name, val: val.int)
+    try:
+      let
+        name = enumValueNode.getChildTextExc("name")
+        val = valueNode.innerText.parseSvdInt
+      result.values.add (name: name, val: val.int)
+    except ValueError, SVDError:
+      warn fmt"Skipping enumeratedValue in {parentId}: {getCurrentExceptionMsg()}"
 
 func parseDimElementGroup(n: XmlNode): SvdDimElementGroup =
   result.dim = n.getChildNaturalOpt("dim")
@@ -154,8 +173,9 @@ func parseDimElementGroup(n: XmlNode): SvdDimElementGroup =
 
 func parseAccess(node: XmlNode): Option[SvdRegisterAccess] =
   let access = node.getChildTextOpt("access")
+  var success = true
   if access.isSome:
-    result = some(
+    let val =
       case access.get
       of "read-write":
         raReadWrite
@@ -168,13 +188,19 @@ func parseAccess(node: XmlNode): Option[SvdRegisterAccess] =
       of "read-writeOnce":
         raReadWriteOnce
       else:
-        raise newException(SVDError, "Unknown access value: " & access.get)
-    )
+        success = false
+        raReadWrite
+    if success:
+      return some(val)
 
 proc parseField(fNode: XmlNode, parentId: SvdId): SvdField =
   assert fNode.tag == "field"
   new result
-  result.name = fNode.getChildTextExc("name")
+  try:
+    result.name = fNode.getChildTextExc("name")
+  except SVDError:
+    warn fmt"Field element of {parentId} is missing name, field will be skipped"
+    return nil
   result.derivedFrom = fNode.attrOpt("derivedFrom")
   result.description = fNode.getChildTextOpt("description")
   result.access = fNode.parseAccess
@@ -191,27 +217,50 @@ proc parseField(fNode: XmlNode, parentId: SvdId): SvdField =
   if childTags.contains("bitOffset") and childTags.contains("bitWidth"):
     # bitRangeOffsetWidthStyle
     let
-      bitOffset: Natural = fNode.child("bitOffset").innerText.parseHexOrDecInt
-      bitWidth: Natural = fNode.child("bitWidth").innerText.parseHexOrDecInt
-    result.lsb = bitOffset
-    result.msb = (bitOffset + bitWidth - 1).Natural
+      bitOffsetOpt = fNode.getChildNaturalOpt("bitOffset")
+      bitWidthOpt = fNode.getChildNaturalOpt("bitWidth")
+    if bitOffsetOpt.isNone:
+      warn fmt"Failed to parse 'bitOffset' in Field element {result.id}, field will be skipped"
+      return nil
+    if bitWidthOpt.isNone:
+      warn fmt"Failed to parse 'bitWidth' in Field element {result.id}, field will be skipped"
+      return nil
+    result.lsb = bitOffsetOpt.get
+    result.msb = (bitOffsetOpt.get + bitWidthOpt.get - 1).Natural
   elif childTags.contains("lsb") and childTags.contains("msb"):
     # bitRangeOffsetWidthStyle
-    result.lsb = fNode.child("lsb").innerText.parseHexOrDecInt
-    result.msb = fNode.child("msb").innerText.parseHexOrDecInt
+    let
+      lsbOpt = fNode.getChildNaturalOpt("lsb")
+      msbOpt = fNode.getChildNaturalOpt("msb")
+    if lsbOpt.isNone:
+      warn fmt"Failed to parse 'lsb' in Field element {result.id}, field will be skipped"
+      return nil
+    if msbOpt.isNone:
+      warn fmt"Failed to parse 'msb' in Field element {result.id}, field will be skipped"
+      return nil
+    result.lsb = lsbOpt.get
+    result.msb = msbOpt.get
   elif childTags.contains("bitRange"):
     # bitRangePattern
     let
       pat = re2"\[([[:alnum:]]+):([[:alnum:]]+)\]"
       text = fNode.child("bitRange").innerText
-    var m: RegexMatch2
-    doAssert text.match(pat, m)
-    result.msb = text[m.group(0)].parseHexOrDecInt
-    result.lsb = text[m.group(1)].parseHexOrDecInt
+    var
+      m: RegexMatch2
+      bitRangeParseSuccess = false
+    if text.match(pat, m):
+      try:
+        result.msb = text[m.group(0)].parseSvdInt
+        result.lsb = text[m.group(1)].parseSvdInt
+        bitRangeParseSuccess = true
+      except ValueError:
+        discard
+    if not bitRangeParseSuccess:
+      warn fmt"Failed to parse 'bitRange' in Field element {result.id}, field will be skipped"
+      return nil
   else:
-    raise newException(
-      SVDError, fmt"Invalid bit range specification in field '{result.name}'"
-    )
+    warn fmt"Invalid bit range specification in Field element {result.id}, Field will be skipped"
+    return nil
 
   let enumValuesNodes = fNode.findAll("enumeratedValues")
   if enumValuesNodes.len > 2:
@@ -224,7 +273,11 @@ proc parseField(fNode: XmlNode, parentId: SvdId): SvdField =
       # read or read-write (or unspecified): primary/read enum
       result.enumValues = some ev
 
-  result.dimGroup = fNode.parseDimElementGroup()
+  try:
+    result.dimGroup = fNode.parseDimElementGroup()
+  except SvdError:
+    warn fmt"Invalid dimElementGroup in Field element {result.id}, Field will be skipped ({getCurrentExceptionMsg()})"
+    return nil
 
 func parseProperties(node: XmlNode): SvdRegisterProperties =
   result.size = node.getChildNaturalOpt("size")
@@ -240,7 +293,14 @@ proc parseChildRegisters(
   var regNodes: seq[SvdRegisterTreeNode]
   for xmlChild in xml:
     if xmlChild.kind == xnElement and xmlChild.tag in ["register", "cluster"]:
-      regNodes.add parseRegisterTreeNode(xmlChild, parent)
+      try:
+        let reg = parseRegisterTreeNode(xmlChild, parent)
+        if not reg.isNil:
+          regNodes.add reg
+      except:
+        let name = xmlChild.getChildTextOpt("name")
+        let nameStr = if name.isSome: name.get else: ""
+        warn fmt"Skipping {xmlChild.tag} {nameStr} in {parent}: {getCurrentExceptionMsg()}"
   if regNodes.len > 0:
     result = some regNodes
 
@@ -251,13 +311,14 @@ proc parseRegisterTreeNode(xml: XmlNode, parent: SvdId): SvdRegisterTreeNode =
   of "cluster":
     result = SvdRegisterTreeNode(kind: rnkCluster)
   else:
-    raise newException(ValueError, "Unknown tag " & xml.tag & " for register tree.")
+    warn "Unknown tag " & xml.tag & " for register tree."
+    return nil
 
   result.name = xml.getChildTextExc("name")
   result.baseName = stripPlaceHolder result.name
   result.id = parent / result.name
   result.derivedFrom = xml.attrOpt("derivedFrom")
-  result.addressOffset = xml.getChildTextExc("addressOffset").parseHexOrDecInt.Natural
+  result.addressOffset = xml.getChildTextExc("addressOffset").parseSvdInt.Natural
   result.description = xml.getChildTextOpt("description")
   result.properties = xml.parseProperties()
   result.dimGroup = xml.parseDimElementGroup()
@@ -267,7 +328,9 @@ proc parseRegisterTreeNode(xml: XmlNode, parent: SvdId): SvdRegisterTreeNode =
     let fieldsTag = xml.child("fields")
     if not isNil(fieldsTag):
       for fieldNode in fieldsTag.findAllDirect("field"):
-        result.fields.add fieldNode.parseField(result.id)
+        let f = fieldNode.parseField(result.id)
+        if not f.isNil:
+          result.fields.add f
     # TODO: Support writeConstraint element as child of Register and Fields
   of rnkCluster:
     result.headerStructName = xml.getChildTextOpt("headerStructName")
@@ -282,18 +345,21 @@ proc parsePeripheral(pNode: XmlNode): SvdPeripheral =
   result.id = result.name.toSvdId
   result.derivedFrom = pNode.attrOpt("derivedFrom")
   result.description = pNode.getChildTextOpt("description")
-  result.baseAddress = pNode.getChildTextExc("baseAddress").parseHexOrDecInt.Natural
+  result.baseAddress = pNode.getChildTextExc("baseAddress").parseSvdInt.Natural
   result.appendToName = pNode.getChildTextOpt("appendToName")
   result.prependToName = pNode.getChildTextOpt("prependToName")
   result.headerStructName = pNode.getChildTextOpt("headerStructName")
   result.properties = parseProperties(pNode)
 
   for intNode in pNode.findAllDirect("interrupt"):
-    result.interrupts.add SvdInterrupt(
-      name: intNode.getChildTextExc("name"),
-      description: intNode.getChildTextDefault("description", ""),
-      value: intNode.getChildTextExc("value").parseHexOrDecInt.int,
-    )
+    try:
+      result.interrupts.add SvdInterrupt(
+        name: intNode.getChildTextExc("name"),
+        description: intNode.getChildTextDefault("description", ""),
+        value: intNode.getChildTextExc("value").parseSvdInt.int,
+      )
+    except:
+      warn fmt"Skipping interrupt in {result.name}: {getCurrentExceptionMsg()}"
 
   result.dimGroup = pNode.parseDimElementGroup()
 
@@ -324,12 +390,17 @@ proc readSVD*(path: string): SvdDevice =
     endian: cpuNode.getChildTextExc("endian"),
     mpuPresent: cpuNode.getChildTextExc("mpuPresent").parseBool,
     fpuPresent: cpuNode.getChildTextExc("fpuPresent").parseBool(),
-    nvicPrioBits: cpuNode.getChildTextExc("nvicPrioBits").parseHexOrDecInt.int,
+    nvicPrioBits: cpuNode.getChildTextExc("nvicPrioBits").parseSvdInt.int,
     vendorSystickConfig: cpuNode.getChildTextExc("vendorSystickConfig").parseBool,
     vtorPresent: cpuNode.getChildBoolOrDefault("vtorPresent", true),
   )
 
-  result.properties = parseProperties(xml)
+  try:
+    result.properties = parseProperties(xml)
+  except:
+    warn fmt"Skipping device properties: {getCurrentExceptionMsg()}"
   for pNode in xml.getChildOrError("peripherals").findAllDirect("peripheral"):
     let periph = pNode.parsePeripheral
     result.peripherals[periph.id] = periph
+    let name = pNode.getChildTextOpt("name")
+    let nameStr = if name.isSome: name.get else: ""

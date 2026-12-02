@@ -55,7 +55,10 @@ func stripPlaceHolder*(s: string): string =
   # elements from strings.
   # https://arm-software.github.io/CMSIS_5/SVD/html/elem_special.html#dimElementGroup_gr
   const pat = re2"(%s|_%s$|_?\[%s\]$)"
-  s.replace(pat, "")
+  try:
+    result = s.replace(pat, "")
+  except:
+    result = s
 
 iterator ritems*[T](s: openArray[T]): T =
   for i in countdown(s.high, s.low):

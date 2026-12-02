@@ -2,7 +2,7 @@ import std/unittest
 import std/options
 import std/tables
 
-import svdparser
+import svdparser {.all.}
 import basetypes
 import utils_for_tests
 
@@ -203,3 +203,41 @@ suite "Parser Tests":
       field.getReadEnum.get.id != field.getWriteEnum.get.id
       field.getReadEnum.get.values.len == 2
       field.getWriteEnum.get.values.len == 1
+
+suite "Parse integer values":
+  test "hexadecimal":
+    check:
+      parseSvdInt("0x10") == 16
+      parseSvdInt("0Xff") == 255
+
+  test "decimal":
+    check:
+      parseSvdInt("42") == 42
+      parseSvdInt("0") == 0
+
+  test "binary with hash prefix":
+    check:
+      parseSvdInt("#1010") == 10
+      parseSvdInt("#0") == 0
+      parseSvdInt("#11111111") == 255
+
+  test "binary with 0b prefix":
+    check:
+      parseSvdInt("0b1010") == 10
+      parseSvdInt("0B1111") == 15
+      parseSvdInt("0b0") == 0
+
+  test "binary with underscores":
+    check:
+      parseSvdInt("#1010_1010") == 0b1010_1010
+      parseSvdInt("0b1111_0000") == 0b1111_0000
+
+  test "invalid binary raises":
+    expect(ValueError):
+      discard parseSvdInt("#")
+    expect(ValueError):
+      discard parseSvdInt("0b")
+    expect(ValueError):
+      discard parseSvdInt("#102")
+    expect(ValueError):
+      discard parseSvdInt("0b10a")

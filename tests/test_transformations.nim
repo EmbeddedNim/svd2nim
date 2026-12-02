@@ -10,7 +10,9 @@ import transformations
 import basetypes
 import utils_for_tests
 
-proc readAndTransformSvd(fname: string, derive, expand: bool = false): SvdDevice =
+proc readAndTransformSvd(
+    fname: string, derive: bool = false, expand: bool = false
+): SvdDevice =
   result = readSVD fname
   if derive:
     deriveAll result

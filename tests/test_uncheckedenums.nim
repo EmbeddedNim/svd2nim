@@ -73,12 +73,14 @@ suite "Unchecked Enums":
       prescValid.getUnchecked.ord == 0x2
 
   test "get":
+    {.push warning[HoleEnumConv]: off.}
     check:
       typeof(muxposValid.get) is ADC_INPUTCTRL_MUXPOS
       muxposValid.get.ord == 0x1a
       typeof(prescValid.get) is ADC_CTRLB_PRESCALER
       prescValid.get.ord == 0x2
       # Get for invalid values will raise a Defect
+    {.pop.}
 
   test "equality":
     check:
